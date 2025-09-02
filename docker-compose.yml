@@ -1,0 +1,82 @@
+networks:
+  grh_network:
+    external: true
+services:
+  db:
+    container_name: pg17
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "${PG_PORT:-5432}:5432"
+    volumes:
+      - ./data:/var/lib/postgresql/data
+      - ./conf/99-prod-tuning.conf:/etc/postgresql/conf.d/99-prod-tuning.conf:ro
+      - ./conf/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./conf/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./backups:/backups
+    command: >
+      postgres
+      -c "config_file=/etc/postgresql/postgresql.conf"
+      -c "hba_file=/etc/postgresql/pg_hba.conf"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-appdb}"]
+    shm_size: "5g"        # >= shared_buffers (ver abajo). Si pones 2G de shared_buffers, usa "3g".
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    networks:
+      - grh_network
+
+  pg_tools:
+    image: postgres:17-bookworm   # <— misma imagen oficial, trae psql
+    container_name: pg_tools
+    depends_on:
+      db:
+        condition: service_started
+    entrypoint: ["sleep","infinity"]
+    networks:
+      - grh_network
+  
+  pgbouncer:
+    image: edoburu/pgbouncer
+    container_name: pgbouncer
+    depends_on:
+      - db
+    ports:
+      - "6432:5432"       # host 6432 -> contenedor 5432
+    environment:
+      # Hacia dónde apunta PgBouncer
+      DB_HOST: pg17
+      DB_PORT: "5432"
+
+      # Usuario/clave que PgBouncer usará para conectarse a Postgres
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+
+      # Pooling
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "50"
+
+      # Mapea todas las DB por defecto (comodín)
+      PGBOUNCER_DATABASES: "* = host=pg17 port=5432"
+
+      # Autenticación: usa contraseñas del servidor (SCRAM/MD5) vía consulta
+      AUTH_USER: ${POSTGRES_USER}
+      AUTH_QUERY: "SELECT usename, passwd FROM pg_shadow WHERE usename=$1"
+      AUTH_TYPE: "scram-sha-256"
+
+      # Evita que parámetros de cliente tumben la conexión (pgAdmin manda varios)
+      IGNORE_STARTUP_PARAMETERS: "extra_float_digits,application_name,search_path,options"
+
+      # Permite gestionar la consola administrativa
+      ADMIN_USERS: ${POSTGRES_USER}
+      STATS_USERS: ${POSTGRES_USER}
+    restart: unless-stopped
+    networks:
+      - grh_network
