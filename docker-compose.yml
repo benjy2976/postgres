@@ -73,7 +73,8 @@ services:
 
       # Evita que parámetros de cliente tumben la conexión (pgAdmin manda varios)
       IGNORE_STARTUP_PARAMETERS: "extra_float_digits,application_name,search_path,options"
-
+      # 🔴 CLAVE: tras el reset, vuelve a fijar el search_path deseado
+      SERVER_RESET_QUERY: "RESET ALL; SET SESSION AUTHORIZATION DEFAULT; SET search_path=public,siaf,proyectos,siga,normatividad"
       # Permite gestionar la consola administrativa
       ADMIN_USERS: ${POSTGRES_USER}
       STATS_USERS: ${POSTGRES_USER}
